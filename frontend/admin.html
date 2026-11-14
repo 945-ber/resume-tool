@@ -270,6 +270,25 @@
   </div>
 
   <!-- 图片放大 -->
+  
+      <div v-if="tab==='maintenance'">
+        <div v-if="!maintenance.length" class="empty">暂无维护记录</div>
+        <table v-else>
+          <thead><tr><th>时间</th><th>类别</th><th>标题</th><th>说明</th><th>涉及文件</th><th>验证结果</th><th>状态</th></tr></thead>
+          <tbody>
+            <tr v-for="m in maintenance" :key="m.id">
+              <td class="mono" style="white-space:nowrap">{{ m.log_time }}</td>
+              <td><span class="tag gray">{{ m.category }}</span></td>
+              <td><b>{{ m.title }}</b></td>
+              <td style="max-width:340px">{{ m.detail }}</td>
+              <td class="mono" style="font-size:11px">{{ m.files }}</td>
+              <td style="max-width:200px;font-size:11.5px;color:#6a7480">{{ m.verify_result }}</td>
+              <td><span class="tag" style="background:#e7f6ec;color:#16a34a">{{ m.status }}</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
   <div class="modal-mask" v-if="zoomUrl" @click.self="zoomUrl=''">
     <div class="modal"><button class="x" @click="zoomUrl=''">✕</button><img :src="zoomUrl"></div>
   </div>
@@ -297,10 +316,11 @@ createApp({
       {key:'photos', name:'图片库'},
       {key:'usage', name:'用量明细'},
       {key:'events', name:'错误日志'},
+      {key:'maintenance', name:'维护日志'},
     ],
     stats: {users:0,tasks:0,versions:0,rewrites:0,photos:0,events:0,errors:0},
     usage: {calls:0,total_tokens:0,today_tokens:0,today_calls:0,stages:{},detail:[]},
-    users: [], tasks: [], photos: [], events: [],
+    users: [], tasks: [], photos: [], events: [], maintenance: [],
     bal: null,
     zoomUrl: '', delUser: null,
     toastMsg: '', toastErr: false, _toastTimer: null,
@@ -314,6 +334,7 @@ createApp({
         photos:'全部配图（按内容去重）',
         usage:'每次 AI 调用的 Token 与耗时',
         events:'AI 错误与系统事件',
+        maintenance:'安全防护与维护记录（长期维护证据链）',
       };
       return m[this.tab]||'';
     }
@@ -353,6 +374,7 @@ createApp({
       if(k==='photos')this.api('/api/admin/photos').then(j=>this.photos=j.photos||[]).catch(()=>{});
       if(k==='usage')this.api('/api/admin/usage').then(j=>{this.usage=j}).catch(()=>{});
       if(k==='events')this.api('/api/admin/events').then(j=>this.events=j.events||[]).catch(()=>{});
+      if(k==='maintenance')this.api('/api/admin/maintenance').then(j=>this.maintenance=j.items||[]).catch(()=>{});
     },
     refreshAll(){
       this.api('/api/admin/stats').then(j=>this.stats=j).catch(()=>{});

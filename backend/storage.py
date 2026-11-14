@@ -11,6 +11,9 @@ DB_PATH = DATA_DIR / "resume_tool.db"
 LEGACY_USERNAME = "legacy"  # 旧数据专属账号（无主任务自动归入）
 LEGACY_PASSWORD = os.environ.get("LEGACY_PASSWORD", "legacy@2026")  # 口令优先取环境变量，未配置用默认
 
+# 每账号每日生成配额（跨天自动重置）
+DAILY_QUOTA = int(os.environ.get("DAILY_QUOTA", "3"))
+
 
 def _conn():
     DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -44,8 +47,19 @@ def _conn():
         password_hash TEXT NOT NULL,
         nickname TEXT DEFAULT '',
         created_at TEXT DEFAULT (datetime('now','localtime')),
-        last_login TEXT DEFAULT ''
+        last_login TEXT DEFAULT '',
+        quota_date TEXT DEFAULT '',
+        quota_used INTEGER DEFAULT 0,
+        device_id TEXT DEFAULT ''
     )""")
+    # 旧库迁移：补齐配额/设备指纹列
+    ucols = [r[1] for r in conn.execute("PRAGMA table_info(users)").fetchall()]
+    if "quota_date" not in ucols:
+        conn.execute("ALTER TABLE users ADD COLUMN quota_date TEXT DEFAULT ''")
+    if "quota_used" not in ucols:
+        conn.execute("ALTER TABLE users ADD COLUMN quota_used INTEGER DEFAULT 0")
+    if "device_id" not in ucols:
+        conn.execute("ALTER TABLE users ADD COLUMN device_id TEXT DEFAULT ''")
     conn.execute("""CREATE TABLE IF NOT EXISTS versions(
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         task_id INTEGER NOT NULL,
@@ -62,6 +76,16 @@ def _conn():
         level TEXT DEFAULT 'info',
         user_name TEXT DEFAULT '',
         detail TEXT DEFAULT ''
+    )""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS maintenance_log(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        log_time TEXT DEFAULT (datetime('now','localtime')),
+        category TEXT DEFAULT '',
+        title TEXT DEFAULT '',
+        detail TEXT DEFAULT '',
+        files TEXT DEFAULT '',
+        verify_result TEXT DEFAULT '',
+        status TEXT DEFAULT '已上线'
     )""")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_tasks_user ON tasks(user_id)")
     conn.commit()
@@ -84,11 +108,11 @@ def verify_password(password: str, stored: str) -> bool:
         return False
 
 
-def create_user(username: str, password_hash: str, nickname: str = "") -> int:
+def create_user(username: str, password_hash: str, nickname: str = "", device_id: str = "") -> int:
     conn = _conn()
     cur = conn.execute(
-        "INSERT INTO users(username,password_hash,nickname) VALUES(?,?,?)",
-        (username, password_hash, nickname))
+        "INSERT INTO users(username,password_hash,nickname,device_id) VALUES(?,?,?,?)",
+        (username, password_hash, nickname, device_id))
     conn.commit()
     uid = cur.lastrowid
     conn.close()
@@ -115,6 +139,62 @@ def update_last_login(user_id):
                  (user_id,))
     conn.commit()
     conn.close()
+
+
+# ---------------- 每日配额与设备指纹 ----------------
+def _quota_today() -> str:
+    """按本地日期作为配额日（与生成计数一致）"""
+    import datetime
+    return datetime.datetime.now().strftime("%Y-%m-%d")
+
+
+def quota_remain(user_id) -> int:
+    """当日剩余生成次数：跨天自动重置"""
+    conn = _conn()
+    row = conn.execute("SELECT quota_date, quota_used FROM users WHERE id=?",
+                       (user_id,)).fetchone()
+    conn.close()
+    if not row:
+        return 0
+    today = _quota_today()
+    if row["quota_date"] != today:
+        return DAILY_QUOTA
+    return max(0, DAILY_QUOTA - (row["quota_used"] or 0))
+
+
+def use_quota(user_id) -> bool:
+    """消耗一次当日配额；跨天自动重置。返回是否扣成功"""
+    conn = _conn()
+    row = conn.execute("SELECT quota_date, quota_used FROM users WHERE id=?",
+                       (user_id,)).fetchone()
+    if not row:
+        conn.close()
+        return False
+    today = _quota_today()
+    if row["quota_date"] != today:
+        conn.execute("UPDATE users SET quota_date=?, quota_used=1 WHERE id=?",
+                     (today, user_id))
+        conn.commit()
+        conn.close()
+        return True
+    if (row["quota_used"] or 0) >= DAILY_QUOTA:
+        conn.close()
+        return False
+    conn.execute("UPDATE users SET quota_used=quota_used+1 WHERE id=?", (user_id,))
+    conn.commit()
+    conn.close()
+    return True
+
+
+def count_device_regs(device_id: str) -> int:
+    """同一设备已注册账号数（device_id 为空时不限制）"""
+    if not device_id:
+        return 0
+    conn = _conn()
+    n = conn.execute("SELECT COUNT(*) AS n FROM users WHERE device_id=?",
+                     (device_id,)).fetchone()["n"]
+    conn.close()
+    return n
 
 
 def ensure_legacy_account() -> int:
@@ -360,8 +440,9 @@ def admin_list_tasks(limit=100):
 
 
 def delete_user(user_id):
-    """删除用户及其全部任务/版本/配图文件（管理员操作，不可恢复）"""
-    import shutil
+    """删除用户及其全部任务/版本/上传文件/导出成品（不可恢复）
+    覆盖：users 行、tasks、versions、uploads 下的简历与配图、exports 下该用户版本的 PDF/PNG
+    """
     conn = _conn()
     rows = conn.execute(
         "SELECT photo_file, resume_file FROM tasks WHERE user_id=?", (user_id,)).fetchall()
@@ -371,15 +452,48 @@ def delete_user(user_id):
             fp = Path(r[k]) if r[k] else None
             if fp and fp.exists():
                 files.add(str(fp))
+    # 收集该用户全部版本 id，用于清理导出成品文件
+    ver_rows = conn.execute(
+        "SELECT id FROM versions WHERE task_id IN (SELECT id FROM tasks WHERE user_id=?)",
+        (user_id,)).fetchall()
+    ver_ids = [v["id"] for v in ver_rows]
     conn.execute("DELETE FROM versions WHERE task_id IN (SELECT id FROM tasks WHERE user_id=?)",
                  (user_id,))
     conn.execute("DELETE FROM tasks WHERE user_id=?", (user_id,))
     conn.execute("DELETE FROM users WHERE id=?", (user_id,))
     conn.commit()
     conn.close()
+    # 删除上传文件
     for fp in files:
         try:
             Path(fp).unlink(missing_ok=True)
         except Exception:
             pass
+    # 删除导出成品（exports/rewritten_v{id}.pdf/.png 及切片）
+    exports_dir = DATA_DIR / "exports"
+    if exports_dir.exists():
+        for vid in ver_ids:
+            for p in exports_dir.glob(f"rewritten_v{vid}*"):
+                try:
+                    p.unlink()
+                except Exception:
+                    pass
     return True
+
+
+# ---------------- 安全维护日志 ----------------
+def admin_list_maintenance(limit=200):
+    conn = _conn()
+    rows = conn.execute("SELECT * FROM maintenance_log ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+def admin_add_maintenance(category, title, detail="", files="", verify_result="", status="已上线"):
+    conn = _conn()
+    cur = conn.execute(
+        "INSERT INTO maintenance_log(category,title,detail,files,verify_result,status) VALUES(?,?,?,?,?,?)",
+        (category, title, detail, files, verify_result, status))
+    conn.commit()
+    rid = cur.lastrowid
+    conn.close()
+    return rid

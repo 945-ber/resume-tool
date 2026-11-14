@@ -1,0 +1,80 @@
+name: monitor-heartbeat-check
+
+# 外部监护：跑在 GitHub 上，与服务器完全隔离
+# 每 15 分钟拉一次 https://jianlizhizao.cn/heartbeat.json
+# 心跳停了 / 脚本指纹变了 / 探针异常 → 开 issue 通知
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 拉取心跳
+        run: |
+          curl -sS --max-time 20 -o hb.json https://jianlizhizao.cn/heartbeat.json || echo '{}' > hb.json
+          head -c 400 hb.json; echo
+
+      - name: 校验新鲜度与指纹
+        run: |
+          python3 - <<'PY'
+          import json, sys, time, pathlib
+
+          AGE_MAX = 1800          # 30 分钟没更新即判定监控已停（巡检每 5 分钟一次，留足 Actions 调度延迟）
+          hb = json.load(open("hb.json", encoding="utf-8"))
+          base = json.load(open("monitor/heartbeat-baseline.json", encoding="utf-8"))
+          problems = []
+
+          if not hb.get("epoch"):
+              problems.append("心跳文件拉不到或解析为空，监控可能已停止")
+          else:
+              age = time.time() - float(hb["epoch"])
+              if age > AGE_MAX:
+                  problems.append("心跳已 %d 分钟未更新（阈值 30 分钟）" % int(age // 60))
+
+              for k, v in (base.get("scripts") or {}).items():
+                  cur = (hb.get("scripts") or {}).get(k)
+                  if cur != v:
+                      problems.append("脚本 %s 指纹变化：基线 %s → 现在 %s" % (k, v, cur))
+              for k, v in (base.get("config") or {}).items():
+                  cur = (hb.get("config") or {}).get(k)
+                  if cur != v:
+                      problems.append("配置 %s 指纹变化：基线 %s → 现在 %s" % (k, v, cur))
+
+              probe = hb.get("probe") or {}
+              if probe.get("resume") != 200:
+                  problems.append("主站探针异常：%s" % probe.get("resume"))
+              if probe.get("qingyan") != 200:
+                  problems.append("清言探针异常：%s" % probe.get("qingyan"))
+
+          if problems:
+              pathlib.Path("problems.txt").write_text("\n".join(problems), encoding="utf-8")
+              for p in problems:
+                  print("::error::" + p)
+              sys.exit(1)
+          print("心跳正常，指纹一致")
+          PY
+
+      - name: 异常时开 issue
+        if: failure()
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            let body = '外部心跳检查失败，服务器侧可能已停止汇报或被改动。\n';
+            try { body += '\n```\n' + fs.readFileSync('problems.txt', 'utf8') + '\n```\n'; } catch (e) {}
+            body += '\n心跳地址：https://jianlizhizao.cn/heartbeat.json\n';
+            await github.rest.issues.create({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              title: '监控心跳异常 ' + new Date().toISOString().slice(0, 16).replace('T', ' '),
+              body
+            });

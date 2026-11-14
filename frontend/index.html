@@ -350,12 +350,32 @@ body[data-theme="blue"] .landing .theme-pick .tp-btn.on{border-color:#5a6b8c;box
 .me-logout{margin-top:20px;padding-top:14px;border-top:1px dashed var(--line);text-align:center}
 .me-logout button{border:none;background:none;color:#d04343;font-size:13px;cursor:pointer;padding:6px 14px;font-family:inherit;border-radius:8px;transition:.15s}
 .me-logout button:hover{background:rgba(208,67,67,.08)}
+.me-logout .me-logout-sep{color:#c9cedb;font-size:12px;margin:0 2px}
+.me-logout button.me-danger-link{color:#a08c8c;font-size:12.5px}
+.me-logout button.me-danger-link:hover{color:#d04343;background:rgba(208,67,67,.08)}
+/* 注销账号确认框 */
+.del-account-warn{background:#fff7f7;border:1px solid #f3d6d6;border-radius:11px;padding:13px 15px;font-size:12.5px;line-height:1.85;color:#8a5a5a}
+.del-account-warn b{color:#c33}
+.del-account-warn ul{margin:8px 0 0 16px;padding:0}
+.del-account-warn li{margin-bottom:3px}
+.del-account-kicker{font-size:12px;color:var(--sub);margin:16px 0 7px;font-weight:600}
 .user-chip svg{width:13px;height:13px;color:var(--brand)}
 .user-chip:hover{border-color:var(--brand);color:var(--brand)}
 .user-chip .user-me{font-size:10.5px;color:var(--brand);border-left:1px solid var(--line);padding-left:8px;margin-left:2px;font-weight:600}
+.user-chip .user-quota{font-size:10px;color:var(--mut);background:var(--soft);border-radius:999px;padding:2px 7px;line-height:1.5;white-space:nowrap}
+.user-chip .user-quota.zero{color:#d04343;background:rgba(208,67,67,.08)}
+/* #8 页脚归属声明：小、淡、不碍眼（移动端同尺寸） */
+.foot-owner{width:100%;max-width:1280px;margin:0 auto;padding:10px 16px 22px;text-align:center;font-size:10.5px;color:rgba(90,90,100,.45);letter-spacing:.03em;line-height:1.6}
+.foot-owner b{font-weight:600;color:rgba(90,90,100,.6)}
 .user-logout{font-size:11.5px;color:var(--mut);cursor:pointer;transition:.18s}
 .user-logout:hover{color:#dc2626}
 .auth-box{padding:4px 2px}
+.auth-captcha{display:flex;align-items:center;gap:10px}
+.auth-cap-q{font-size:15px;font-weight:700;color:var(--brand);background:var(--soft);border:1px solid var(--softline);border-radius:8px;padding:5px 12px;letter-spacing:.06em;white-space:nowrap}
+.auth-cap-refresh{border:1px solid var(--softline);background:var(--card2);color:var(--mut);font-size:11.5px;border-radius:8px;padding:6px 10px;cursor:pointer;transition:.15s;white-space:nowrap}
+.auth-cap-refresh:hover{border-color:var(--brand);color:var(--brand)}
+.auth-owner{margin-top:14px;padding-top:10px;border-top:1px dashed var(--line);text-align:center;font-size:10.5px;color:rgba(90,90,100,.5);letter-spacing:.03em}
+.auth-owner b{font-weight:600;color:rgba(90,90,100,.65)}
 .auth-switch{display:flex;gap:8px;margin-bottom:16px;background:var(--card2);border:1px solid var(--line);border-radius:999px;padding:3px}
 .auth-switch button{flex:1;border:0;background:transparent;padding:7px 0;border-radius:999px;cursor:pointer;font-size:13px;color:var(--mut);transition:.18s}
 .auth-switch button.on{background:var(--brand);color:#fff;font-weight:600}
@@ -579,6 +599,8 @@ body[data-theme="blue"] .landing .theme-pick .tp-btn.on{border-color:#5a6b8c;box
   .empty-tip{padding:40px 0}
   .el-drawer{width:100%!important}
   .el-drawer__body{padding:16px!important}
+  .el-dialog{width:calc(100vw - 32px)!important;max-width:400px}
+  .del-account-warn{font-size:12px;padding:11px 12px}
   .m-card{padding:14px 14px}
 
   .landing h1{font-size:30px;letter-spacing:.06em}
@@ -726,6 +748,10 @@ button{font-family:inherit}.steps{flex:1;display:flex;align-items:center;justify
           <div class="egg-stone" :class="{up: adminPhase==='keypad'||adminPhase==='sink', lit: eggLit.includes(s), pressed: eggPressed===s, sunk: adminPhase==='sink'||eggSunk.includes(s)}" :data-num="s" @click="eggTap(s)"></div>
         </div>
       </div>
+      <div class="landing-legal" style="position:absolute;bottom:14px;left:0;right:0;font-size:11px;color:var(--landing-mut);opacity:.85;line-height:1.7">
+        <a href="/privacy" style="color:var(--landing-sub);text-decoration:none;margin:0 6px">隐私政策</a>·<a href="/terms" style="color:var(--landing-sub);text-decoration:none;margin:0 6px">用户服务协议</a><br>
+        <a href="https://beian.miit.gov.cn" target="_blank" rel="noreferrer" style="color:var(--landing-sub);text-decoration:none;margin:0 6px">晋ICP备2026016936号</a>·<a href="https://beian.mps.cn/#/query/webSearch?code=1407230200038" target="_blank" rel="noreferrer" style="color:var(--landing-sub);text-decoration:none;margin:0 6px"><img src="/static/beian.png" alt="" style="height:11px;vertical-align:-1px;margin-right:2px">晋公网安备1407230200038号</a>
+      </div>
     </div>
     <!-- 管理员彩蛋：欢迎进入管理员模式（水中升起，停留充分后淡出跳转） -->
     <div v-if="adminPhase==='welcome'" class="admin-welcome" :class="{leave: awLeave}">
@@ -746,7 +772,7 @@ button{font-family:inherit}.steps{flex:1;display:flex;align-items:center;justify
       </div>
       <div class="topbar-right">
         <template v-if="authUser">
-          <span class="user-chip" @click="openMe"><span class="user-ava"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg></span><span class="user-nick">{{ authUser.nickname || authUser.username }}</span><span class="user-me">个人中心</span></span>
+          <span class="user-chip" @click="openMe"><span class="user-ava"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg></span><span class="user-nick">{{ authUser.nickname || authUser.username }}</span><span class="user-quota" v-if="quotaRemain >= 0" :class="{zero: quotaRemain===0}">今日剩 {{ quotaRemain }} 次</span><span class="user-me">个人中心</span></span>
           <span class="user-logout" @click="doLogout">退出</span>
         </template>
         <template v-else>
@@ -910,16 +936,24 @@ button{font-family:inherit}.steps{flex:1;display:flex;align-items:center;justify
         <div class="auth-box">
           <div class="auth-switch">
             <button :class="{on: authMode==='login'}" @click="authMode='login'">登录</button>
-            <button :class="{on: authMode==='register'}" @click="authMode='register'">注册</button>
+            <button :class="{on: authMode==='register'}" @click="authMode='register'; loadCaptcha()">注册</button>
           </div>
           <div class="field-label">用户名</div>
           <el-input v-model="authUsername" placeholder="2 个字符以上" clearable></el-input>
           <div class="field-label">密码</div>
           <el-input v-model="authPassword" type="password" placeholder="至少 4 位" show-password @keyup.enter="doAuth"></el-input>
+          <!-- #8 注册算术验证码：挡脚本批量注册 -->
+          <div v-if="authMode==='register'" class="field-label" style="margin-top:12px">算术验证码 <span style="color:var(--mut);font-weight:400;font-size:11px">（防自动注册）</span></div>
+          <div v-if="authMode==='register'" class="auth-captcha">
+            <span class="auth-cap-q">{{ authCaptchaQ || '加载中…' }}</span>
+            <el-input v-model="authCaptchaAns" placeholder="输入答案" style="width:130px" @keyup.enter="doAuth"></el-input>
+            <button type="button" class="auth-cap-refresh" @click="loadCaptcha" title="换一题">换一题</button>
+          </div>
           <el-button type="primary" class="auth-btn" :loading="authLoading" @click="doAuth" style="width:100%;margin-top:18px">
             {{ authMode==='login' ? '登录' : '注册并登录' }}
           </el-button>
           <div class="auth-hint">注册后，你生成的所有简历、上传的图片将自动保存到你的账号，随时可在「个人中心」查看下载。</div>
+          <div class="auth-owner">简历智造 · 由<b>赵志宇</b>个人开发并所有 · 仅供学习交流</div>
         </div>
       </el-dialog>
 
@@ -936,7 +970,11 @@ button{font-family:inherit}.steps{flex:1;display:flex;align-items:center;justify
           </div>
           <div class="me-pref-note">历史记录 / 常备图片 / 偏好设置，全部集中在这里，主页保持简洁。</div>
         </div>
-        <div class="me-logout"><button @click="doLogout">退出登录</button></div>
+        <div class="me-logout">
+          <button @click="doLogout">退出登录</button>
+          <span class="me-logout-sep">·</span>
+          <button class="me-danger-link" @click="openDeleteAccount">注销账号</button>
+        </div>
         <div v-if="meLoading" class="me-loading">正在加载你的数据…</div>
         <template v-else>
           <div class="me-sec-title">常备图片（{{ mePhotos.length }}）</div>
@@ -961,8 +999,8 @@ button{font-family:inherit}.steps{flex:1;display:flex;align-items:center;justify
                 <div v-for="v in t.versions" :key="v.id" class="me-ver-row">
                   <span>{{ v.title }}</span>
                   <span class="me-ver-time">{{ (v.created_at||'').slice(5,16) }}</span>
-                  <a class="me-dl" :href="'/api/export/'+v.id+'?format=pdf&template='+tplKey">PDF</a>
-                  <a class="me-dl" :href="'/api/export/'+v.id+'?format=docx&template='+tplKey">Word</a>
+                  <a class="me-dl" href="#" @click.prevent="downloadVersion(v,'pdf')">PDF</a>
+                  <a class="me-dl" href="#" @click.prevent="downloadVersion(v,'png')">图片</a>
                 </div>
               </div>
               <div v-else class="me-ver-empty">该记录暂无成品版本</div>
@@ -971,6 +1009,26 @@ button{font-family:inherit}.steps{flex:1;display:flex;align-items:center;justify
           <div v-else class="me-empty">还没有历史记录 —— 登录后生成的内容会自动保存到这里。</div>
         </template>
       </el-drawer>
+
+      <!-- 注销账号确认 -->
+      <el-dialog v-model="delAcctDlg" title="注销账号" width="400px" :close-on-click-modal="false" append-to-body>
+        <div class="del-account-warn">
+          <b>注销后不可恢复。</b>以下数据将被永久删除：
+          <ul>
+            <li>你的账号与登录凭证（含所有设备上的登录状态）</li>
+            <li>全部历史记录与简历改写版本</li>
+            <li>上传的简历原文件、配图等全部文件</li>
+            <li>已导出的成品文件（服务器侧留存）</li>
+          </ul>
+        </div>
+        <div class="del-account-kicker">请输入登录密码确认身份</div>
+        <el-input v-model="delAcctPwd" type="password" placeholder="登录密码" show-password
+                  @keyup.enter="doDeleteAccount"></el-input>
+        <template #footer>
+          <el-button @click="delAcctDlg=false">再想想</el-button>
+          <el-button type="danger" :loading="delAcctLoading" @click="doDeleteAccount">确认注销</el-button>
+        </template>
+      </el-dialog>
   </div>
 </div>
 
@@ -1021,7 +1079,11 @@ const app = createApp({
       authToken: localStorage.getItem('rz_token') || '',
       authUser: null,
       authDlg: false, authMode: 'login', authUsername: '', authPassword: '', authLoading: false,
+      // #8 注册验证码 + 配额显示
+      authCaptchaId: '', authCaptchaQ: '', authCaptchaAns: '',
+      quotaRemain: -1,
       meDlg: false, meLoading: false, meTasks: [], mePhotos: [],
+      delAcctDlg: false, delAcctPwd: '', delAcctLoading: false,
     };
   },
   mounted() {
@@ -1489,9 +1551,11 @@ const app = createApp({
         if (this.versions.length) this.selectVersion(this.versions[0]);
         this.resultReady = true;
         this.subTab = 'match';
+        this.loadQuota();
         ElementPlus.ElMessage.success('分析完成：已生成岗位完全定制版成品');
       } catch (e) {
         ElementPlus.ElMessage.error(e.message || '生成失败，请检查 DeepSeek Key 与网络');
+        this.loadQuota();
         this.step = 1;
       } finally {
         this.generating = false;
@@ -1523,8 +1587,10 @@ const app = createApp({
           resume: d.resume, version_id: d.version_id,
         }];
         ElementPlus.ElMessage.success('已重新生成一版，看看这版是否满意');
+        this.loadQuota();
       } catch (e) {
         ElementPlus.ElMessage.error(e.message || '重新生成失败');
+        this.loadQuota();
       } finally {
         this.regenerating = false;
       }
@@ -1533,27 +1599,54 @@ const app = createApp({
       const t = this.authToken;
       return t ? { 'X-Auth-Token': t } : {};
     },
+    // #8 设备指纹：匿名、存 localStorage（同设备最多 2 个账号）
+    deviceId() {
+      let d = localStorage.getItem('rz_device');
+      if (!d) {
+        d = 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+        localStorage.setItem('rz_device', d);
+      }
+      return d;
+    },
+    loadCaptcha() {
+      fetch('/api/auth/captcha').then(r => r.json()).then(d => {
+        this.authCaptchaId = d.qid; this.authCaptchaQ = d.question; this.authCaptchaAns = '';
+      }).catch(() => { this.authCaptchaQ = '获取失败，点换一题'; });
+    },
+    loadQuota() {
+      if (!this.authToken) { this.quotaRemain = -1; return; }
+      fetch('/api/auth/quota', { headers: this.authHeaders() })
+        .then(r => { if (!r.ok) throw 0; return r.json(); })
+        .then(d => { this.quotaRemain = d.remain; })
+        .catch(() => { this.quotaRemain = -1; });
+    },
     restoreAuth() {
       if (!this.authToken) return;
       fetch('/api/auth/me', { headers: this.authHeaders() })
         .then(r => { if (r.ok) return r.json(); throw new Error('expired'); })
-        .then(d => { this.authUser = d.user; })
+        .then(d => { this.authUser = d.user; this.loadQuota(); })
         .catch(() => {
           this.authToken = ''; this.authUser = null;
           localStorage.removeItem('rz_token');
         });
     },
-    openAuth() { this.authDlg = true; this.authUsername = ''; this.authPassword = ''; },
+    openAuth() {
+      this.authDlg = true; this.authUsername = ''; this.authPassword = ''; this.authCaptchaAns = '';
+      if (this.authMode === 'register') this.loadCaptcha();
+    },
     doAuth() {
       const u = this.authUsername.trim();
       if (u.length < 2) return ElementPlus.ElMessage.warning('用户名至少 2 个字符');
       if (this.authPassword.length < 4) return ElementPlus.ElMessage.warning('密码至少 4 位');
       this.authLoading = true;
       const url = this.authMode === 'login' ? '/api/auth/login' : '/api/auth/register';
+      const payload = this.authMode === 'login'
+        ? { username: u, password: this.authPassword }
+        : { username: u, password: this.authPassword, captcha_id: this.authCaptchaId, captcha_answer: this.authCaptchaAns, device_id: this.deviceId() };
       fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username: u, password: this.authPassword }),
+        body: JSON.stringify(payload),
       }).then(async r => {
         const d = await r.json().catch(() => ({}));
         if (!r.ok) throw new Error(d.detail || '操作失败');
@@ -1561,10 +1654,12 @@ const app = createApp({
         this.authUser = d.user;
         localStorage.setItem('rz_token', d.token);
         this.authDlg = false;
+        this.loadQuota();
         ElementPlus.ElMessage.success(this.authMode === 'login'
           ? '欢迎回来，' + (d.user.nickname || d.user.username)
           : '注册成功，已自动登录');
       }).catch(e => {
+        if (this.authMode === 'register') this.loadCaptcha();  // 注册失败自动换一题
         ElementPlus.ElMessage.error(e.message || '操作失败，请重试');
       }).finally(() => { this.authLoading = false; });
     },
@@ -1576,6 +1671,34 @@ const app = createApp({
       localStorage.removeItem('rz_token');
       this.meDlg = false;
       ElementPlus.ElMessage.success('已退出登录');
+    },
+    openDeleteAccount() {
+      if (!this.authToken) return ElementPlus.ElMessage.warning('请先登录');
+      this.delAcctPwd = '';
+      this.delAcctDlg = true;
+    },
+    doDeleteAccount() {
+      if (this.delAcctLoading) return;
+      if (!this.delAcctPwd) return ElementPlus.ElMessage.warning('请输入登录密码');
+      this.delAcctLoading = true;
+      fetch('/api/auth/delete-account', {
+        method: 'POST',
+        headers: Object.assign({ 'Content-Type': 'application/json' }, this.authHeaders()),
+        body: JSON.stringify({ password: this.delAcctPwd }),
+      }).then(async r => {
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(d.detail || '注销失败，请重试');
+        // 注销成功：清空本地登录态与页面数据
+        this.authToken = ''; this.authUser = null;
+        localStorage.removeItem('rz_token');
+        this.delAcctDlg = false; this.meDlg = false;
+        this.meTasks = []; this.mePhotos = [];
+        this.delAcctPwd = '';
+        this.quotaRemain = -1;
+        ElementPlus.ElMessage.success('账号已注销，数据已全部删除');
+      }).catch(e => {
+        ElementPlus.ElMessage.error(e.message || '注销失败，请重试');
+      }).finally(() => { this.delAcctLoading = false; });
     },
     openMe() {
       this.meDlg = true; this.meLoading = true;
@@ -1605,7 +1728,7 @@ const app = createApp({
       try {
         const ctrl = new AbortController();
         const timer = setTimeout(() => ctrl.abort(), 180000);
-        const r = await fetch('/api/export/' + this.selectedVersionId + '?format=' + fmt + '&template=' + (this.tplKey || 'A'), { signal: ctrl.signal });
+        const r = await fetch('/api/export/' + this.selectedVersionId + '?format=' + fmt + '&template=' + (this.tplKey || 'A'), { signal: ctrl.signal, headers: { 'X-Auth-Token': this.authToken } });
         clearTimeout(timer);
         if (!r.ok) {
           let d = {};
@@ -1632,6 +1755,29 @@ const app = createApp({
       } finally {
         this.exporting = false;
         this.exportMsg = '';
+      }
+    },
+    async downloadVersion(v, fmt) {
+      if (!this.authToken) return ElementPlus.ElMessage.warning('请先登录');
+      try {
+        const r = await fetch('/api/export/' + v.id + '?format=' + fmt + '&template=' + (this.tplKey || 'A'),
+          { headers: { 'X-Auth-Token': this.authToken } });
+        if (!r.ok) {
+          let d = {};
+          try { d = await r.json(); } catch (e) {}
+          throw new Error(d.detail || '下载失败，请重试');
+        }
+        const blob = await r.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = '改写简历_v' + v.id + '.' + (fmt === 'png' ? 'png' : 'pdf');
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 4000);
+      } catch (e) {
+        ElementPlus.ElMessage.error(e.message || '下载失败，请重试');
       }
     },
     copySelected() {
@@ -2897,7 +3043,7 @@ function renderPaper(){
     paper.innerHTML = '<div class="rp-loading"><span class="spin"></span>正在渲染模板预览…</div>';
     var img = document.createElement('img');
     img.className = 'rp-img';
-    img.src = '/api/preview/' + S.genVersionId + '?template=' + tplKey() + '&t=' + Date.now();
+    img.src = '/api/preview/' + S.genVersionId + '?template=' + tplKey() + '&t=' + Date.now() + '&tk=' + encodeURIComponent(S.authToken);
     img.alt = '简历预览';
     img.onload = function(){ paper.innerHTML = ''; paper.appendChild(img); };
     img.onerror = function(){ paper.innerHTML = '<div class="rp-empty">预览生成失败，可直接导出 PDF / 图片查看成品</div>'; };
@@ -2941,7 +3087,7 @@ function openPreview(){
   var box = $('previewBox');
   if(S.genVersionId){
     box.className = 'm-box preview-img';
-    box.innerHTML = '<img src="/api/preview/' + S.genVersionId + '?template=' + tplKey() + '&t=' + Date.now() + '" alt="简历大图">';
+    box.innerHTML = '<img src="/api/preview/' + S.genVersionId + '?template=' + tplKey() + '&t=' + Date.now() + '&tk=' + encodeURIComponent(S.authToken) + '" alt="简历大图">';
   } else {
     box.className = 'm-box resume-paper ' + (S.tpl || 'modern');
     box.innerHTML = md2html(S.curVersion ? S.curVersion.resume : '');
@@ -2951,17 +3097,32 @@ function openPreview(){
 function closePreview(){
   $('previewModal').classList.remove('show');
 }
+function exportFile(vid, fmt){
+  if(!vid) return;
+  var url = '/api/export/' + vid + '?format=' + fmt + '&template=' + tplKey();
+  fetch(url, { headers: { 'X-Auth-Token': S.authToken } }).then(function(r){
+    if(!r.ok) return r.json().catch(function(){ return {}; }).then(function(d){ throw new Error(d.detail || '导出失败'); });
+    return r.blob();
+  }).then(function(blob){
+    var a = document.createElement('a');
+    var u = URL.createObjectURL(blob);
+    a.href = u;
+    a.download = '改写简历_' + vid + '.' + (fmt === 'png' ? 'png' : 'pdf');
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function(){ URL.revokeObjectURL(u); }, 4000);
+  }).catch(function(e){ toast(e.message || '导出失败'); });
+}
 function initResultActions(){
   var rp = $('exportPdf');
   if(!rp || rp.__td) return; rp.__td = 1;
   rp.addEventListener('click', function(){
     if(!S.genVersionId){ toast('还没有成品，请先完成生成'); return; }
-    window.open('/api/export/' + S.genVersionId + '?format=pdf&template=' + tplKey(), '_blank');
+    exportFile(S.genVersionId, 'pdf');
     toast('正在导出 PDF…');
   });
   $('exportImg').addEventListener('click', function(){
     if(!S.genVersionId){ toast('还没有成品，请先完成生成'); return; }
-    window.open('/api/export/' + S.genVersionId + '?format=png&template=' + tplKey(), '_blank');
+    exportFile(S.genVersionId, 'png');
     toast('正在导出图片…');
   });
   $('regenBtn').addEventListener('click', function(){
@@ -3191,6 +3352,8 @@ if(typeof MutationObserver !== 'undefined'){
 })();
 
 </script>
+
+<div class="foot-owner">简历智造 · 由<b>赵志宇</b>个人开发并所有 · 仅供学习交流，禁止商用复刻、冒名或二次分发<br><a href="/privacy" style="color:#8a6f4d;text-decoration:none;margin:0 6px">隐私政策</a>·<a href="/terms" style="color:#8a6f4d;text-decoration:none;margin:0 6px">用户服务协议</a>·<span style="color:#a89b8a">联系：1608249383@qq.com</span><br><a href="https://beian.miit.gov.cn" target="_blank" rel="noreferrer" style="color:#8a6f4d;text-decoration:none;margin:0 6px">晋ICP备2026016936号</a>·<a href="https://beian.mps.cn/#/query/webSearch?code=1407230200038" target="_blank" rel="noreferrer" style="color:#8a6f4d;text-decoration:none;margin:0 6px"><img src="/static/beian.png" alt="公安备案" style="height:14px;vertical-align:-2px;margin-right:3px">晋公网安备1407230200038号</a></div>
 
 </body>
 </html>

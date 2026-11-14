@@ -69,6 +69,23 @@ MAX_JSON_BODY_BYTES = 4 * 1024 * 1024
 # #5 登录 token 有效期 7 天（到期自动失效，需重新登录）
 TOKEN_TTL = 7 * 24 * 3600
 
+# ---------------- 防刷额度（#8） ----------------
+# 全站日熔断：单日全站生成次数达上限即关闭生成（保护 API 钱包，防朋友圈爆量/被攻击）
+DAILY_GEN_LIMIT = int(os.environ.get("DAILY_GEN_LIMIT", "20"))
+# 并发闸门：同一账号同时只允许 1 个生成任务
+# 单 IP 限速：同 IP 1 小时内最多生成次数（挡脚本多线程轰炸）
+IP_HOUR_GEN_LIMIT = int(os.environ.get("IP_HOUR_GEN_LIMIT", "5"))
+# 设备指纹：同一设备最多注册账号数（挡同设备无限换号）
+DEVICE_MAX_REGS = int(os.environ.get("DEVICE_MAX_REGS", "2"))
+# 注册算术验证码有效期（秒）
+CAPTCHA_TTL = 300
+
+# 内存态计数器（重启后归零，属可接受行为）
+GEN_ACTIVE: dict[int, bool] = {}          # user_id -> 是否正在生成（并发闸门）
+GEN_IP: dict[str, list[float]] = {}       # ip -> 最近生成时间戳列表（1 小时窗口）
+DAILY_GEN: dict[str, int] = {}            # 日期 -> 全站生成次数（熔断）
+CAPTCHAS: dict[str, tuple[str, float]] = {}  # qid -> (答案, 过期时间戳)
+
 
 @app.middleware("http")
 async def _security_headers_and_size(request: Request, call_next):
@@ -299,7 +316,8 @@ def admin_delete_user(user_id: int, request: Request):
 
 
 def _current_user(request: Request):
-    token = request.headers.get("X-Auth-Token") or ""
+    # 支持 X-Auth-Token 头；图片/下载类链接无法带自定义头，兼容 ?tk= 查询参数
+    token = request.headers.get("X-Auth-Token") or request.query_params.get("tk") or ""
     ent = TOKENS.get(token)
     if not ent:
         return None
@@ -336,6 +354,77 @@ def _auth_mark_fail(ip: str):
     AUTH_FAIL[ip] = st
 
 
+# ---------------- 注册算术验证码（#8 防脚本批量注册） ----------------
+def _new_captcha() -> tuple[str, str]:
+    """生成一道两位数加减算术题，返回 (qid, 题目文本)。答案只存内存、一次性有效"""
+    a, b = secrets.randbelow(89) + 10, secrets.randbelow(89) + 10  # 10-98
+    op = "+" if secrets.randbelow(2) else "-"
+    if op == "-" and a < b:
+        a, b = b, a
+    ans = str(a + b if op == "+" else a - b)
+    qid = secrets.token_hex(8)
+    CAPTCHAS[qid] = (ans, time.time() + CAPTCHA_TTL)
+    # 清理过期条目，防内存膨胀
+    now = time.time()
+    for k in [k for k, v in CAPTCHAS.items() if v[1] < now]:
+        CAPTCHAS.pop(k, None)
+    return qid, f"{a} {op} {b} ="
+
+
+def _verify_captcha(qid: str, answer: str) -> bool:
+    ent = CAPTCHAS.pop(qid, None)  # 一次性：无论对错都失效
+    return bool(ent and ent[1] >= time.time() and answer.strip() == ent[0])
+
+
+# ---------------- 生成闸门（#8） ----------------
+def _today() -> str:
+    return time.strftime("%Y-%m-%d")
+
+
+def _gen_ip_check(ip: str):
+    """单 IP 1 小时窗口内最多 N 次生成"""
+    now = time.time()
+    ts = [t for t in GEN_IP.get(ip, []) if now - t < 3600]
+    if len(ts) >= IP_HOUR_GEN_LIMIT:
+        raise HTTPException(429, f"生成过于频繁，请 1 小时后再试（本 IP 每小时限 {IP_HOUR_GEN_LIMIT} 次）")
+    GEN_IP[ip] = ts
+
+
+def _gen_mark_ip(ip: str):
+    now = time.time()
+    GEN_IP.setdefault(ip, [])
+    GEN_IP[ip] = [t for t in GEN_IP[ip] if now - t < 3600] + [now]
+
+
+def _gen_daily_check():
+    """全站日熔断：当日生成次数达上限即拒绝"""
+    d = _today()
+    if DAILY_GEN.get(d, 0) >= DAILY_GEN_LIMIT:
+        raise HTTPException(429, "今日全站生成已达上限，明天再来")
+
+
+def _gen_mark_daily():
+    d = _today()
+    DAILY_GEN[d] = DAILY_GEN.get(d, 0) + 1
+
+
+def _gen_gate(user_id: int, ip: str):
+    """生成前置闸门：配额 + 熔断 + 并发 + IP 限速（任意一项不过即抛异常）"""
+    _gen_daily_check()
+    _gen_ip_check(ip)
+    if GEN_ACTIVE.get(user_id):
+        raise HTTPException(409, "你有一个任务正在生成中，请等它完成")
+    if not storage.use_quota(user_id):
+        raise HTTPException(429, "今日生成次数已用完（每账号每日 3 次），明天再来")
+    GEN_ACTIVE[user_id] = True
+    _gen_mark_daily()
+    _gen_mark_ip(ip)
+
+
+def _gen_release(user_id: int):
+    GEN_ACTIVE.pop(user_id, None)
+
+
 def _public_user(user: dict) -> dict:
     """对外返回用户信息时剔除敏感字段（密码哈希等）"""
     return {k: v for k, v in user.items() if k != "password_hash"}
@@ -345,6 +434,16 @@ class AuthReq(BaseModel):
     username: str = ""
     password: str = ""
     nickname: str = ""
+    captcha_id: str = ""      # 注册算术验证码 id（#8）
+    captcha_answer: str = ""  # 注册算术验证码答案
+    device_id: str = ""       # 匿名设备指纹（#8 同设备限号）
+
+
+@app.get("/api/auth/captcha")
+def auth_captcha():
+    """注册前获取一道算术题（答案只存服务端内存，一次性有效）"""
+    qid, question = _new_captcha()
+    return {"qid": qid, "question": question}
 
 
 @app.post("/api/auth/register")
@@ -359,10 +458,16 @@ def auth_register(req: AuthReq, request: Request):
         raise HTTPException(400, "用户名至少 2 个字符")
     if len(req.password) < 4:
         raise HTTPException(400, "密码至少 4 位")
+    # #8 算术验证码：防脚本批量注册
+    if not _verify_captcha(req.captcha_id, req.captcha_answer):
+        raise HTTPException(400, "算术验证码错误或已过期，请重新获取")
+    # #8 设备指纹：同一设备最多注册 N 个账号（防同设备无限换号）
+    if req.device_id and storage.count_device_regs(req.device_id) >= DEVICE_MAX_REGS:
+        raise HTTPException(429, f"此设备已注册 {DEVICE_MAX_REGS} 个账号，无法再注册新号")
     if storage.get_user_by_username(username):
         raise HTTPException(400, "用户名已存在，请直接登录")
     uid = storage.create_user(username, storage.hash_password(req.password),
-                              req.nickname.strip())
+                              req.nickname.strip(), req.device_id.strip())
     REG_OK[ip] = ts + [now]
     return {"token": _auth_token(uid), "user": _public_user(storage.get_user(uid))}
 
@@ -387,12 +492,45 @@ def auth_logout(request: Request):
     return {"ok": True}
 
 
+@app.post("/api/auth/delete-account")
+def auth_delete_account(request: Request, body: AuthReq):
+    """用户自助注销账号：必须再次输入登录密码确认，删除后不可恢复。
+    删除范围：账号、全部任务与版本、上传的简历与配图、导出的成品、该账号所有登录凭证。
+    """
+    user = _current_user(request)
+    if not user:
+        raise HTTPException(401, "未登录")
+    if user["username"] == storage.LEGACY_USERNAME:
+        raise HTTPException(400, "该账号为旧数据归档账号，不支持注销")
+    if not body.password or not storage.verify_password(body.password, user["password_hash"]):
+        raise HTTPException(400, "密码不正确，未执行注销")
+    # 先取得用户名用于日志，再删数据
+    uname, uid = user["username"], user["id"]
+    storage.delete_user(uid)
+    # 该账号的全部 token 立即失效（含当前这条）
+    for tk, ent in list(TOKENS.items()):
+        if ent and ent[0] == uid:
+            TOKENS.pop(tk, None)
+    storage.log_event("auth", "info", uname, f"用户自助注销账号（id={uid}），数据已清除")
+    return {"ok": True}
+
+
 @app.get("/api/auth/me")
 def auth_me(request: Request):
     user = _current_user(request)
     if not user:
         raise HTTPException(401, "未登录")
     return {"user": _public_user(user)}
+
+
+@app.get("/api/auth/quota")
+def auth_quota(request: Request):
+    """当前账号今日剩余生成次数（前端展示）"""
+    user = _current_user(request)
+    if not user:
+        raise HTTPException(401, "未登录")
+    return {"remain": storage.quota_remain(user["id"]),
+            "daily": storage.DAILY_QUOTA}
 
 
 # 个人中心：严格归属校验，只能看自己的数据
@@ -543,6 +681,37 @@ def admin_page():
                         headers={"Cache-Control": "no-store, max-age=0",
                                  "Pragma": "no-cache", "Expires": "0"})
 
+
+@app.get("/privacy")
+def privacy_page():
+    return FileResponse(str(FRONTEND_DIR / "privacy.html"),
+                        headers={"Cache-Control": "no-store, max-age=0"})
+
+@app.get("/terms")
+def terms_page():
+    return FileResponse(str(FRONTEND_DIR / "terms.html"),
+                        headers={"Cache-Control": "no-store, max-age=0"})
+
+@app.get("/api/admin/maintenance")
+def admin_maintenance_list(request: Request):
+    _require_admin(request)
+    return {"items": storage.admin_list_maintenance()}
+
+class MaintenanceReq(BaseModel):
+    category: str = ""
+    title: str = ""
+    detail: str = ""
+    files: str = ""
+    verify_result: str = ""
+    status: str = "已上线"
+
+@app.post("/api/admin/maintenance")
+def admin_maintenance_add(req: MaintenanceReq, request: Request):
+    _require_admin(request)
+    if not req.title.strip():
+        raise HTTPException(400, "标题不能为空")
+    rid = storage.admin_add_maintenance(req.category, req.title, req.detail, req.files, req.verify_result, req.status)
+    return {"id": rid, "ok": True}
 
 @app.post("/api/upload")
 async def upload(file: UploadFile = File(...), request: Request = None):
@@ -723,8 +892,26 @@ async def task_set_photo(task_id: int, request: Request):
 def generate(req: GenerateReq, request: Request = None):
     """一键流程：自动补齐信息 → 并行(匹配分析+公司情报) → 并行生成 3 个成品版本"""
     # #5 AI 生成闸门：必须登录（AI 调用消耗 API 额度，未登录一律拒绝）
-    if not (_current_user(request) if request else False):
+    user = _current_user(request) if request else None
+    if not user:
         raise HTTPException(401, "请先登录后再生成简历（AI 生成需消耗 API 额度）")
+    # #8 防刷闸门：配额 + 全站熔断 + 并发 + IP 限速（未通过即拒绝，不消耗 AI）
+    ip = _client_ip(request) if request else "local"
+    try:
+        _gen_gate(user["id"], ip)
+    except HTTPException:
+        raise
+    except Exception as ex:
+        print("[gate] 异常: " + str(ex)[:200], flush=True)
+        raise HTTPException(500, "配额检查失败，请稍后再试")
+    try:
+        return _generate_impl(req, user)
+    finally:
+        _gen_release(user["id"])
+
+
+def _generate_impl(req: GenerateReq, user: dict) -> dict:
+    """原 generate 主流程（由 generate 闸门调用，结束后自动释放并发锁）"""
     import time as _t
     _t0 = _t.time()
     def _log(msg):
@@ -782,7 +969,6 @@ def generate(req: GenerateReq, request: Request = None):
             jd_text=req.jd_text, resume_original=req.resume_text,
             resume_format="paste", resume_file=resume_abs,
             photo_file=photo_abs)
-        user = _current_user(request) if request else None
         if user:
             storage.set_task_user(task_id, user["id"])
         storage.save_version(task_id, "original", "原始简历", req.resume_text)
@@ -835,7 +1021,6 @@ def generate(req: GenerateReq, request: Request = None):
         "resume": out, "version_id": vid,
     }]
     # 记录生成完成事件（后台可见耗时）
-    user = _current_user(request) if request else None
     storage.log_event("generate", "info", (user or {}).get("username", "游客"),
                       f"{req.company_name} / {req.job_title} | 耗时 {_t.time()-_t0:.0f}s | 成品 {len(out)} 字")
     return {
@@ -854,25 +1039,40 @@ class RegenerateReq(BaseModel):
 
 
 @app.post("/api/regenerate")
-def regenerate(req: RegenerateReq):
+def regenerate(req: RegenerateReq, request: Request):
     """不满意当前成品时，重新生成一份岗位完全定制版（不重复跑分析/情报）"""
+    # 登录 + 归属校验（#8：regenerate 同样消耗 API，必须登录且只能操作自己的任务）
+    user = _current_user(request) if request else None
+    if not user:
+        raise HTTPException(401, "请先登录后再生成简历（AI 生成需消耗 API 额度）")
     task = storage.get_task(req.task_id)
     if not task:
         raise HTTPException(404, "任务不存在")
+    if task.get("user_id") and task["user_id"] != user["id"]:
+        raise HTTPException(404, "任务不存在或无权访问")
     if not task["jd_text"].strip():
         raise HTTPException(400, "任务缺少 JD，无法重新生成")
-    # 复用库里最新的分析/情报结果，只重跑改写
-    analysis_v = storage.latest_version(req.task_id, "analysis")
-    intel_v = storage.latest_version(req.task_id, "intel")
-    analysis_text = (analysis_v or "")[:1500]
-    intel_text = (intel_v or "")[:1000]
-    out = ai_client.strip_md(ai_client.rewrite_resume(
-        task["resume_original"], task["jd_text"], analysis_text, style="custom", intel_text=intel_text))
-    if len(out) < 600 and "事实核验" not in out:
-        out = ai_client.rewrite_resume(
-            task["resume_original"], task["jd_text"], analysis_text[:800], style="custom", intel_text="")
-    vid = storage.save_version(req.task_id, "rewritten", "岗位完全定制版", out)
-    return {"version_id": vid, "resume": out}
+    # #8 防刷闸门：配额 + 熔断 + 并发 + IP 限速
+    ip = _client_ip(request) if request else "local"
+    try:
+        _gen_gate(user["id"], ip)
+    except HTTPException:
+        raise
+    try:
+        # 复用库里最新的分析/情报结果，只重跑改写
+        analysis_v = storage.latest_version(req.task_id, "analysis")
+        intel_v = storage.latest_version(req.task_id, "intel")
+        analysis_text = (analysis_v or "")[:1500]
+        intel_text = (intel_v or "")[:1000]
+        out = ai_client.strip_md(ai_client.rewrite_resume(
+            task["resume_original"], task["jd_text"], analysis_text, style="custom", intel_text=intel_text))
+        if len(out) < 600 and "事实核验" not in out:
+            out = ai_client.rewrite_resume(
+                task["resume_original"], task["jd_text"], analysis_text[:800], style="custom", intel_text="")
+        vid = storage.save_version(req.task_id, "rewritten", "岗位完全定制版", out)
+        return {"version_id": vid, "resume": out}
+    finally:
+        _gen_release(user["id"])
 
 
 # ---- 以下为分步接口（保留供高级使用） ----
@@ -884,21 +1084,32 @@ class AnalyzeReq(BaseModel):
 
 
 @app.post("/api/analyze")
-def analyze(req: AnalyzeReq):
+def analyze(req: AnalyzeReq, request: Request):
+    # #8 分步接口同样消耗 API：登录 + 归属 + 防刷闸门
+    user = _current_user(request) if request else None
+    if not user:
+        raise HTTPException(401, "请先登录（AI 调用消耗 API 额度）")
     task = storage.get_task(req.task_id)
     if not task:
         raise HTTPException(404, "任务不存在")
+    if task.get("user_id") and task["user_id"] != user["id"]:
+        raise HTTPException(404, "任务不存在或无权访问")
     if not task["resume_original"].strip():
         raise HTTPException(400, "简历为空，请先上传简历")
     if not req.jd_text.strip():
         raise HTTPException(400, "请填写岗位要求 JD")
+    ip = _client_ip(request) if request else "local"
+    try:
+        _gen_gate(user["id"], ip)
+    except HTTPException:
+        raise
     try:
         analysis = ai_client.analyze_match(task["resume_original"], req.jd_text)
-    except RuntimeError as e:
-        raise HTTPException(502, str(e))
-    storage.update_task(req.task_id, jd_text=req.jd_text, company_name=req.company_name)
-    vid = storage.save_version(req.task_id, "analysis", "匹配分析报告", repr(analysis))
-    return {"version_id": vid, "analysis": analysis}
+        storage.update_task(req.task_id, jd_text=req.jd_text, company_name=req.company_name)
+        vid = storage.save_version(req.task_id, "analysis", "匹配分析报告", repr(analysis))
+        return {"version_id": vid, "analysis": analysis}
+    finally:
+        _gen_release(user["id"])
 
 
 class RewriteReq(BaseModel):
@@ -908,18 +1119,29 @@ class RewriteReq(BaseModel):
 
 
 @app.post("/api/rewrite")
-def rewrite(req: RewriteReq):
+def rewrite(req: RewriteReq, request: Request):
+    # #8 同 analyze：登录 + 归属 + 防刷闸门
+    user = _current_user(request) if request else None
+    if not user:
+        raise HTTPException(401, "请先登录（AI 调用消耗 API 额度）")
     task = storage.get_task(req.task_id)
     if not task:
         raise HTTPException(404, "任务不存在")
+    if task.get("user_id") and task["user_id"] != user["id"]:
+        raise HTTPException(404, "任务不存在或无权访问")
     jd = req.jd_text or task["jd_text"]
+    ip = _client_ip(request) if request else "local"
+    try:
+        _gen_gate(user["id"], ip)
+    except HTTPException:
+        raise
     try:
         new_resume = ai_client.strip_md(ai_client.rewrite_resume(
             task["resume_original"], jd, req.analysis))
-    except RuntimeError as e:
-        raise HTTPException(502, str(e))
-    vid = storage.save_version(req.task_id, "rewritten", "改写简历", new_resume)
-    return {"version_id": vid, "resume": new_resume}
+        vid = storage.save_version(req.task_id, "rewritten", "改写简历", new_resume)
+        return {"version_id": vid, "resume": new_resume}
+    finally:
+        _gen_release(user["id"])
 
 
 class IntelReq(BaseModel):
@@ -930,44 +1152,53 @@ class IntelReq(BaseModel):
 
 
 @app.post("/api/intel")
-def intel_route(req: IntelReq):
+def intel_route(req: IntelReq, request: Request):
+    # #8 同 analyze：登录 + 归属 + 防刷闸门
+    user = _current_user(request) if request else None
+    if not user:
+        raise HTTPException(401, "请先登录（AI 调用消耗 API 额度）")
     task = storage.get_task(req.task_id)
     if not task:
         raise HTTPException(404, "任务不存在")
+    if task.get("user_id") and task["user_id"] != user["id"]:
+        raise HTTPException(404, "任务不存在或无权访问")
     if not req.company_name.strip():
         raise HTTPException(400, "请填写公司名称")
-    raw = intel.collect(req.company_name, req.website_url, req.extra_text)
-    if not raw["raw_text"].strip():
-        raw["raw_text"] = (f"未通过公开渠道获取到该公司的有效情报（公司名：{req.company_name}）。"
-                           f"以下结论基于有限信息，请谨慎参考。")
+    ip = _client_ip(request) if request else "local"
     try:
+        _gen_gate(user["id"], ip)
+    except HTTPException:
+        raise
+    try:
+        raw = intel.collect(req.company_name, req.website_url, req.extra_text)
+        if not raw["raw_text"].strip():
+            raw["raw_text"] = (f"未通过公开渠道获取到该公司的有效情报（公司名：{req.company_name}）。"
+                               f"以下结论基于有限信息，请谨慎参考。")
         summary = ai_client.intel_summary(
             raw["raw_text"], req.company_name, task["resume_original"])
-    except RuntimeError as e:
-        raise HTTPException(502, str(e))
-    storage.update_task(req.task_id, company_name=req.company_name)
-    vid = storage.save_version(req.task_id, "intel", "公司痛点与建议", repr(summary))
-    return {"version_id": vid, "intel": summary, "sources": raw["sources"][:20]}
-
-
-@app.get("/api/task/{task_id}")
-def task_detail(task_id: int):
-    task = storage.get_task(task_id)
-    if not task:
-        raise HTTPException(404, "任务不存在")
-    return {"task": task, "versions": storage.list_versions(task_id)}
+        storage.update_task(req.task_id, company_name=req.company_name)
+        vid = storage.save_version(req.task_id, "intel", "公司痛点与建议", repr(summary))
+        return {"version_id": vid, "intel": summary, "sources": raw["sources"][:20]}
+    finally:
+        _gen_release(user["id"])
 
 
 @app.get("/api/export/{version_id}")
-def export(version_id: int, format: str = "pdf", template: str = "A"):
+def export(version_id: int, request: Request, format: str = "pdf", template: str = "A"):
+    # 越权修复：先验登录，再验归属，最后才碰版本数据（任何未登录请求一律 401）
+    user = _current_user(request)
+    if not user:
+        raise HTTPException(401, "未登录")
     ver = storage.get_version(version_id)
     if not ver:
         raise HTTPException(404, "版本不存在")
     if ver["kind"] != "rewritten":
         raise HTTPException(400, "仅改写后的简历版本可导出成品")
+    task = storage.get_task(ver["task_id"])
+    if not task or task.get("user_id") != user["id"]:
+        raise HTTPException(404, "版本不存在或无权访问")
     # 成品配图：优先用户单独上传的配图（photo_file），其次从原简历提取
     photo = None
-    task = storage.get_task(ver["task_id"])
     if task and task.get("photo_file"):
         fp = Path(task["photo_file"])
         if fp.exists():
@@ -1001,15 +1232,20 @@ def export(version_id: int, format: str = "pdf", template: str = "A"):
 
 
 @app.get("/api/preview/{version_id}")
-def preview(version_id: int, template: str = "A"):
+def preview(version_id: int, request: Request, template: str = "A"):
     """模板即时预览：按所选模板渲染成品第 1 页小图，供前端切换模板时直观对比"""
+    user = _current_user(request)
+    if not user:
+        raise HTTPException(401, "未登录")
     ver = storage.get_version(version_id)
     if not ver:
         raise HTTPException(404, "版本不存在")
     if ver["kind"] != "rewritten":
         raise HTTPException(400, "仅改写后的简历版本可预览")
-    photo = None
     task = storage.get_task(ver["task_id"])
+    if not task or task.get("user_id") != user["id"]:
+        raise HTTPException(404, "版本不存在或无权访问")
+    photo = None
     if task and task.get("photo_file"):
         fp = Path(task["photo_file"])
         if fp.exists():
