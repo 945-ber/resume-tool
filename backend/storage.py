@@ -8,8 +8,24 @@ from pathlib import Path
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 DB_PATH = DATA_DIR / "resume_tool.db"
 
+def _load_env_file() -> None:
+    """把 resume-tool/.env 注入 os.environ（不覆盖已存在的环境变量），保证口令等配置真正生效"""
+    p = Path(__file__).resolve().parent.parent / ".env"
+    try:
+        for line in p.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            os.environ.setdefault(k.strip(), v.strip())
+    except Exception:
+        pass
+
+
+_load_env_file()
+
 LEGACY_USERNAME = "legacy"  # 旧数据专属账号（无主任务自动归入）
-LEGACY_PASSWORD = os.environ.get("LEGACY_PASSWORD", "legacy@2026")  # 口令优先取环境变量，未配置用默认
+LEGACY_PASSWORD = os.environ.get("LEGACY_PASSWORD", "")  # 仅从 .env / 环境变量读取；为空时不重置口令
 
 # 每账号每日生成配额（跨天自动重置）
 DAILY_QUOTA = int(os.environ.get("DAILY_QUOTA", "3"))
@@ -203,16 +219,18 @@ def ensure_legacy_account() -> int:
     conn = _conn()
     row = conn.execute("SELECT * FROM users WHERE username=?", (LEGACY_USERNAME,)).fetchone()
     if not row:
+        init_pw = LEGACY_PASSWORD or secrets.token_urlsafe(24)  # 未配置口令时用不可猜的随机值，杜绝可猜默认口令
         cur = conn.execute(
             "INSERT INTO users(username,password_hash,nickname) VALUES(?,?,?)",
-            (LEGACY_USERNAME, hash_password(LEGACY_PASSWORD, None), "旧数据归档账号"))
+            (LEGACY_USERNAME, hash_password(init_pw, None), "旧数据归档账号"))
         uid = cur.lastrowid
     else:
         uid = row["id"]
-        # 若 legacy 是随机密码创建的旧版本，统一重置为固定口令，保证可登录
-        cur = conn.execute(
-            "UPDATE users SET password_hash=? WHERE id=?",
-            (hash_password(LEGACY_PASSWORD, None), uid))
+        # 仅当显式配置了 LEGACY_PASSWORD 才重置口令；未配置时保留账号现有口令，避免退化成公开默认值
+        if LEGACY_PASSWORD:
+            cur = conn.execute(
+                "UPDATE users SET password_hash=? WHERE id=?",
+                (hash_password(LEGACY_PASSWORD, None), uid))
     conn.execute("UPDATE tasks SET user_id=? WHERE user_id IS NULL", (uid,))
     conn.commit()
     conn.close()
