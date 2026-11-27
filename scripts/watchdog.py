@@ -463,6 +463,12 @@ def status_lines():
     ]
 
 
+def expect_so_far() -> int:
+    """按每 5 分钟一次的节奏，算到今天此刻应完成的巡检次数（09:00 发日报时约 108 次）"""
+    cn = now_cn()
+    return max(1, int(round(12 * (cn.hour + cn.minute / 60.0))))
+
+
 def build_mail(findings, digest=False):
     t = now_cn().strftime("%Y-%m-%d %H:%M")
     order = {"P0": 0, "P1": 1, "P2": 2}
@@ -511,8 +517,9 @@ def build_mail(findings, digest=False):
                     + "　health.sh：" + str(sc.get("health.sh", "?")) + "<br>"
                     + "crontab：" + str(cf.get("crontab", "?"))
                     + "　systemd timer：" + str(cf.get("timer", "?")) + "<br>"
-                    + "今日巡检次数：" + str(hb.get("runs_today", "?"))
-                    + "（正常约 288）　上次异常：" + (hb.get("last_alert") or "无") + "<br>"
+                    + "今日巡检次数：" + str(hb.get("runs_today", "?")) + " 次"
+                    + "（截至 " + now_cn().strftime("%H:%M") + "，按每 5 分钟一次应约 " + str(expect_so_far()) + " 次；全天约 288 次）<br>"
+                    + "上次异常：" + (hb.get("last_alert") or "无") + "<br>"
                     + "外部心跳：https://jianlizhizao.cn/heartbeat.json</div>")
     body.append("<h3 style='margin:18px 0 6px;font-size:15px'>当前状态</h3>")
     body.append("<table style='border-collapse:collapse;width:100%;font-size:13px'>")
