@@ -101,6 +101,29 @@
   .toast.err{background:#e5484d}
   .footer-note{margin-top:22px;text-align:center;font-size:11px;color:#b4bcc9}
   .tbl-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch;max-width:100%;border-radius:8px}
+  /* 访客页 */
+  .vis-sum{display:flex;gap:16px;font-size:11.5px;color:#8b95a7;margin-bottom:12px;flex-wrap:wrap}
+  .vis-sum b{color:#1f2733}
+  .vis-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px}
+  .vis-list{display:flex;flex-direction:column;gap:6px;max-height:560px;overflow:auto;padding-right:2px}
+  .vis-item{border:1px solid #eef1f6;border-radius:9px;padding:10px 12px;cursor:pointer;transition:.15s;background:#fbfcfe}
+  .vis-item:hover{border-color:#cfdcff;background:#f7f9ff}
+  .vis-item.on{border-color:#4f7cff;background:#f2f6ff;box-shadow:0 4px 14px rgba(79,124,255,.12)}
+  .vis-line{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .vis-ip{font-family:Consolas,monospace;font-size:12.5px;font-weight:600;color:#1f2733}
+  .vis-geo{font-size:11.5px;color:#5b6472}
+  .vis-meta{font-size:10.5px;color:#a5aebb;margin-top:5px;display:flex;gap:10px;flex-wrap:wrap}
+  .vis-acts{font-size:11px;color:#6a7480;margin-top:5px;line-height:1.65;word-break:break-all}
+  .trace-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding-bottom:10px;border-bottom:1px solid #eef1f6;margin-bottom:8px}
+  .trace-head .who{font-size:12.5px;color:#2b3340}
+  .trace-head .who b{font-family:Consolas,monospace;color:#1f2733}
+  .trace-list{max-height:500px;overflow:auto;display:flex;flex-direction:column;gap:5px}
+  .trace-row{display:flex;gap:9px;align-items:baseline;font-size:12px;padding:7px 9px;border-radius:7px;background:#fafbfe}
+  .trace-row .tm{font-family:Consolas,monospace;font-size:11px;color:#9aa4b5;flex-shrink:0;width:92px}
+  .trace-row .act{font-weight:600;color:#2b3340;flex-shrink:0}
+  .trace-row .st{font-size:10.5px;padding:1px 6px;border-radius:4px;background:#eef3ff;color:#3d6ef0;flex-shrink:0}
+  .trace-row .st.bad{background:#fdecec;color:#e5484d}
+  .trace-row .pa{font-family:Consolas,monospace;font-size:10.5px;color:#a5aebb;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0}
   @media(max-width:720px){
     .stats{grid-template-columns:repeat(2,1fr)}
     .panel{padding:14px}
@@ -108,6 +131,8 @@
     .stage-num{width:90px}
     .tabs{flex-wrap:wrap;row-gap:4px}
     .tabs button{padding:8px 13px;font-size:12.5px}
+    .vis-grid{grid-template-columns:1fr}
+    .trace-row .tm{width:78px}
     /* 移动端降列：用户表隐藏「最后登录/最近任务」，任务表隐藏「ID」，用量表隐藏「模型/缓存命中」 */
     .tab-users table th:nth-child(4),.tab-users table td:nth-child(4),
     .tab-users table th:nth-child(5),.tab-users table td:nth-child(5){display:none}
@@ -182,6 +207,62 @@
             </tr>
           </tbody>
         </table></div>
+      </div>
+
+      <!-- 访客 -->
+      <div v-if="tab==='visitors'">
+        <div class="vis-sum">
+          <span>窗口：最近 <b>{{ visitors.window_hours || 240 }}</b> 小时</span>
+          <span>请求总数：<b>{{ visitors.total_requests || 0 }}</b></span>
+          <span>独立 IP：<b>{{ visitors.unique_ips || 0 }}</b></span>
+          <span style="color:#a5aebb">左侧 IP 已打码，点开看完整地址与该 IP 的动作流水</span>
+        </div>
+        <div v-if="!visitors.items || !visitors.items.length" class="empty">该时间段内没有访问记录（nginx 日志约保留 10 天）</div>
+        <div v-else class="vis-grid">
+          <div class="vis-list">
+            <div class="vis-item" v-for="v in visitors.items" :key="v.ip_full"
+                 :class="{on: curIp===v.ip_full}" @click="openVisitor(v.ip_full)">
+              <div class="vis-line">
+                <span class="vis-ip">{{ v.ip }}</span>
+                <span class="tag" v-if="v.geo.foreign" style="background:#fdecec;color:#e5484d">境外</span>
+                <span class="tag" v-else-if="v.geo.hosting" style="background:#fef3e2;color:#d97b06">机房/代理</span>
+                <span class="tag gray" v-else-if="v.geo.net==='手机流量'">手机流量</span>
+                <span class="tag gray" v-else-if="v.geo.net">{{ v.geo.net }}</span>
+                <span class="vis-geo" v-if="v.geo.pending" style="color:#b4bcc9">待查询</span>
+                <span class="vis-geo" v-else>{{ [v.geo.country, v.geo.region, v.geo.city].filter(Boolean).join(' · ') || '未知' }}</span>
+              </div>
+              <div class="vis-meta">
+                <span v-if="v.geo.isp">{{ v.geo.isp }}</span>
+                <span>请求 {{ v.hits }}</span>
+                <span v-if="v.login_ok">登录成功 {{ v.login_ok }}</span>
+                <span v-if="v.errors">失败 {{ v.errors }}</span>
+                <span>最近 {{ v.last }}</span>
+              </div>
+              <div class="vis-acts" v-if="v.actions.length">
+                {{ v.actions.map(a => a.name + ' ×' + a.count).join('　·　') }}
+              </div>
+            </div>
+          </div>
+          <div>
+            <div v-if="!curIp" class="empty">← 点左侧任意一个 IP，看它当时做了什么</div>
+            <div v-else>
+              <div class="trace-head">
+                <div class="who"><b>{{ curIp }}</b>　{{ traceGeo }}</div>
+                <button class="refresh-btn" @click="openVisitor(curIp)">刷新</button>
+              </div>
+              <div class="vis-meta" style="margin-bottom:9px"><span>共 {{ trace.length }} 条记录（最新在前）</span></div>
+              <div v-if="!trace.length" class="empty">该 IP 在此窗口内没有记录</div>
+              <div v-else class="trace-list">
+                <div class="trace-row" v-for="(e,i) in trace" :key="i">
+                  <span class="tm">{{ e.time }}</span>
+                  <span class="act">{{ e.action }}</span>
+                  <span class="st" :class="{bad: e.status>=400}">{{ e.status }}</span>
+                  <span class="pa">{{ e.path }}</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
       </div>
 
       <!-- 任务记录 -->
@@ -265,13 +346,8 @@
           </tbody>
         </table></div>
       </div>
-    </section>
-    <div class="footer-note">简历智造 · 管理后台 — 数据仅本机可见，管理员入口仅限首页彩蛋解锁进入</div>
-  </div>
-
-  <!-- 图片放大 -->
-  
-      <div v-if="tab==='maintenance'">
+      <!-- 维护日志 -->
+      <div v-if="tab==='maintenance'" class="tbl-wrap">
         <div v-if="!maintenance.length" class="empty">暂无维护记录</div>
         <table v-else>
           <thead><tr><th>时间</th><th>类别</th><th>标题</th><th>说明</th><th>涉及文件</th><th>验证结果</th><th>状态</th></tr></thead>
@@ -288,7 +364,12 @@
           </tbody>
         </table>
       </div>
+    </section>
+    <div class="footer-note">简历智造 · 管理后台 — 数据仅本机可见，管理员入口仅限首页彩蛋解锁进入</div>
+  </div>
 
+  <!-- 图片放大 -->
+  
   <div class="modal-mask" v-if="zoomUrl" @click.self="zoomUrl=''">
     <div class="modal"><button class="x" @click="zoomUrl=''">✕</button><img :src="zoomUrl"></div>
   </div>
@@ -312,6 +393,7 @@ createApp({
     tab: 'users',
     tabs: [
       {key:'users', name:'用户管理'},
+      {key:'visitors', name:'访客'},
       {key:'tasks', name:'任务记录'},
       {key:'photos', name:'图片库'},
       {key:'usage', name:'用量明细'},
@@ -321,6 +403,8 @@ createApp({
     stats: {users:0,tasks:0,versions:0,rewrites:0,photos:0,events:0,errors:0},
     usage: {calls:0,total_tokens:0,today_tokens:0,today_calls:0,stages:{},detail:[]},
     users: [], tasks: [], photos: [], events: [], maintenance: [],
+    visitors: {window_hours:240,total_requests:0,unique_ips:0,items:[]},
+    curIp: '', trace: [], traceGeo: '',
     bal: null,
     zoomUrl: '', delUser: null,
     toastMsg: '', toastErr: false, _toastTimer: null,
@@ -330,6 +414,7 @@ createApp({
     curSub(){
       const m={
         users:'全部注册用户与数据量',
+        visitors:'谁在访问、从哪来、做了什么',
         tasks:'每次生成的完整记录与成品下载',
         photos:'全部配图（按内容去重）',
         usage:'每次 AI 调用的 Token 与耗时',
@@ -367,9 +452,20 @@ createApp({
       localStorage.removeItem('rz_admin_token');
       location.href='/';
     },
+    openVisitor(ip){
+      this.curIp=ip;
+      this.api('/api/admin/visitor_trace?ip='+encodeURIComponent(ip)+'&limit=300')
+        .then(j=>{
+          this.trace=j.events||[];
+          const g=j.geo||{};
+          this.traceGeo=[g.country,g.region,g.city,g.isp,g.net].filter(x=>x&&x!=='未知').join(' · ')||'未知';
+        })
+        .catch(()=>{this.trace=[];this.traceGeo='读取失败'});
+    },
     switchTab(k){this.tab=k;this.loadTab(k)},
     loadTab(k){
       if(k==='users')this.api('/api/admin/users').then(j=>this.users=j.users||[]).catch(()=>{});
+      if(k==='visitors')this.api('/api/admin/visitors').then(j=>{this.visitors=j}).catch(()=>{});
       if(k==='tasks')this.api('/api/admin/tasks').then(j=>this.tasks=j.tasks||[]).catch(()=>{});
       if(k==='photos')this.api('/api/admin/photos').then(j=>this.photos=j.photos||[]).catch(()=>{});
       if(k==='usage')this.api('/api/admin/usage').then(j=>{this.usage=j}).catch(()=>{});

@@ -20,6 +20,7 @@ import render
 import intel
 import ocr_local
 import storage
+import visitor_log
 from parser import parse_file
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -289,6 +290,26 @@ def admin_usage(request: Request):
 def admin_events(request: Request, limit: int = 100):
     _require_admin(request)
     return {"events": storage.list_events(limit=min(limit, 300))}
+
+
+@app.get("/api/admin/visitors")
+def admin_visitors(request: Request, hours: int = 240, top: int = 60):
+    """访客概览：按 IP 汇总访问次数、归属地、最近动作。数据来自 nginx 日志，只读不改。"""
+    _require_admin(request)
+    try:
+        return visitor_log.summarize(hours=min(max(hours, 1), 720), top=min(max(top, 1), 200))
+    except Exception as e:
+        raise HTTPException(500, f"访问日志读取失败：{e}")
+
+
+@app.get("/api/admin/visitor_trace")
+def admin_visitor_trace(request: Request, ip: str, limit: int = 300):
+    """单个 IP 的动作流水，最新在前。"""
+    _require_admin(request)
+    try:
+        return visitor_log.trace(ip, limit=min(max(limit, 1), 1000))
+    except Exception as e:
+        raise HTTPException(500, f"访问轨迹读取失败：{e}")
 
 
 @app.get("/api/admin/balance")
